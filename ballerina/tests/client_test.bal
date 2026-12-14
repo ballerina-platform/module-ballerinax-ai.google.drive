@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ballerina/ai;
 import ballerina/http;
 import ballerina/test;
 import ballerinax/googleapis.drive;
@@ -21,8 +22,8 @@ import ballerinax/googleapis.drive;
 // ---- newDriveClient construction ---------------------------------------------
 // A bearer-token client constructs offline (no token endpoint call). An OAuth2
 // refresh-token grant, by contrast, fetches an access token from the token endpoint at
-// construction time, so it cannot be exercised offline — that path is covered by the
-// integration suite. Here we only assert the OAuth2 config shape type-checks.
+// construction time, so its success path cannot be exercised offline — that is covered by the
+// integration suite. Its failure path can: an unreachable token endpoint fails the same way.
 
 @test:Config {}
 isolated function testNewDriveClientWithBearerToken() returns error? {
@@ -45,6 +46,68 @@ isolated function testOAuth2RefreshTokenConfigTypeChecks() {
         }
     };
     test:assertFalse(config.auth is http:BearerTokenConfig, "the configured auth is the OAuth2 grant, not a bearer token");
+}
+
+@test:Config {}
+isolated function testNewDriveClientReturnsErrorWhenTokenEndpointFails() {
+    // `ballerina/oauth2` panics when the token request at construction fails; the loader must
+    // return an `ai:Error` instead of letting the panic end the program. Port 1 on loopback
+    // refuses the connection, so this runs offline.
+    drive:ConnectionConfig config = {
+        auth: {
+            clientId: "test-client-id.apps.googleusercontent.com",
+            clientSecret: "test-client-secret",
+            refreshToken: "test-refresh-token",
+            refreshUrl: "http://127.0.0.1:1/token"
+        }
+    };
+    drive:Client|error result = trap newDriveClient(config);
+    if result !is ai:Error {
+        test:assertFail("an unreachable token endpoint must yield an ai:Error, not a panic or a client");
+    }
+    test:assertTrue(result.message().startsWith("Failed to initialize the Google Drive client"));
+}
+
+@test:Config {}
+isolated function testInitReturnsErrorWhenTokenEndpointFails() {
+    drive:ConnectionConfig config = {
+        auth: {
+            clientId: "test-client-id.apps.googleusercontent.com",
+            clientSecret: "test-client-secret",
+            refreshToken: "test-refresh-token",
+            refreshUrl: "http://127.0.0.1:1/token"
+        }
+    };
+    TextDataLoader|error loader = trap new (config, [{fileOrFolderIds: ["1FolderId"]}]);
+    test:assertTrue(loader is ai:Error, "init returns an ai:Error rather than panicking");
+}
+
+@test:Config {}
+isolated function testDescribeClientInitFailureNamesInvalidGrant() {
+    error err = error("Failed to call the token endpoint 'https://oauth2.googleapis.com/token'.",
+        error("Failed to get a success response from the endpoint. Response code: '400'. " +
+            "Response body: '{\"error\": \"invalid_grant\", \"error_description\": \"Bad Request\"}'"));
+    string message = describeClientInitFailure(err);
+    test:assertTrue(message.includes("refresh token"), "an invalid_grant names the refresh token");
+    test:assertTrue(message.includes("expired"), "an invalid_grant says the token may have expired");
+}
+
+@test:Config {}
+isolated function testDescribeClientInitFailureNamesInvalidClient() {
+    error err = error("Failed to call the token endpoint 'https://oauth2.googleapis.com/token'.",
+        error("Failed to get a success response from the endpoint. Response code: '401'. " +
+            "Response body: '{\"error\": \"invalid_client\", \"error_description\": \"Unauthorized\"}'"));
+    test:assertTrue(describeClientInitFailure(err).includes("client ID or client secret"),
+            "an invalid_client names the client credentials");
+}
+
+@test:Config {}
+isolated function testDescribeClientInitFailureKeepsOtherReasons() {
+    error err = error("Failed to call the token endpoint 'http://127.0.0.1:1/token'.",
+        error("Connection refused: /127.0.0.1:1"));
+    test:assertEquals(describeClientInitFailure(err),
+            "Failed to call the token endpoint 'http://127.0.0.1:1/token': Connection refused: /127.0.0.1:1");
+    test:assertEquals(describeClientInitFailure(error("plain failure")), "plain failure");
 }
 
 // ---- init --------------------------------------------------------------------
