@@ -60,12 +60,45 @@ isolated function newDriveClient(drive:ConnectionConfig config) returns drive:Cl
     if effective.responseLimits is () {
         effective.responseLimits = DEFAULT_RESPONSE_LIMITS;
     }
-    drive:Client|error driveClient = new (effective);
+    // An OAuth2 refresh-token grant fetches its first access token while the client is
+    // constructed, and `ballerina/oauth2` panics rather than returning an error when that call
+    // fails (an expired or revoked refresh token, wrong client credentials, an unreachable token
+    // endpoint). `trap` turns that panic into the `ai:Error` this function promises.
+    drive:Client|error driveClient = trap new (effective);
     if driveClient is error {
         return error ai:Error(
-            string `Failed to initialize the Google Drive client: ${driveClient.message()}`, driveClient);
+            string `Failed to initialize the Google Drive client: ${describeClientInitFailure(driveClient)}`,
+            driveClient);
     }
     return driveClient;
+}
+
+// Names the two token-endpoint refusals a caller can act on. The token endpoint's JSON reason
+// only appears in the error's cause chain, so the whole chain is searched; anything else is
+// reported with its first cause, which says which step failed (e.g. sending the request).
+isolated function describeClientInitFailure(error err) returns string {
+    string details = err.message();
+    error? cause = err.cause();
+    string firstCause = cause is error ? cause.message() : "";
+    while cause is error {
+        details += " " + cause.message();
+        cause = cause.cause();
+    }
+    if details.includes("invalid_grant") {
+        return "Google rejected the OAuth2 refresh token (invalid_grant); it may be invalid, expired " +
+            "or revoked, so obtain a new one";
+    }
+    if details.includes("invalid_client") {
+        return "Google rejected the OAuth2 client ID or client secret (invalid_client)";
+    }
+    if firstCause == "" {
+        return err.message();
+    }
+    string head = err.message();
+    if head.endsWith(".") {
+        head = head.substring(0, head.length() - 1);
+    }
+    return string `${head}: ${firstCause}`;
 }
 
 // Names the two Drive content refusals that are common and opaque enough to be worth
