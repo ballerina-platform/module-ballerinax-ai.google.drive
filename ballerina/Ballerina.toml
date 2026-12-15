@@ -17,7 +17,7 @@ graalvmCompatible = true
 groupId = "io.ballerina.lib"
 artifactId = "ai.google.drive-native"
 version = "1.0.0"
-path = "../native/build/libs/ai.google.drive-native-1.0.0-SNAPSHOT.jar"
+path = "../native/build/libs/ai.google.drive-native-1.0.0.jar"
 
 # Apache Tika core + PDF parser module (PDFBox) + Microsoft Office parser module (POI).
 # The extractor selects the parser explicitly per uploaded file (see `TextExtractor` /
